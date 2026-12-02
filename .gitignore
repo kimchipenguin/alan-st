@@ -1,0 +1,12 @@
+.DS_Store
+__pycache__/
+*.inf
+
+# build products and the release
+/Atari/bin/
+/Atari/build/
+/Atari/Dist/
+
+# local only: third-party test games, developer notes
+/games/
+/Atari/readme.md

@@ -1,0 +1,22 @@
+Alan for Atari ST: differences from the Standard Version
+========================================================
+
+This is a modified version of the Alan interpreters (Arun 2.8 and
+Arun 3.0), copyright Thomas Nilsson and the Alan developers, taken
+from the terps folder of Gargoyle. It is distributed under the
+Artistic License 2.0 (see LICENSE); the Atari parts are under the
+GNU General Public License, version 2 or later (see COPYING).
+
+Changes to the interpreter sources:
+
+- source3/main.c: new function reverseVersion(), used on big-endian
+  machines, so that the version tests see the version marking of a
+  game in the order they expect.
+
+Added around the unchanged rest (folder Atari):
+
+- a Glk layer and glue that build each interpreter as an LDG engine
+  (ALAN2.LDG, ALAN3.LDG), with forced include files for memory,
+  clock, random numbers and file access
+- a GEM application (ALAN.APP, ALANV4E.APP) that shows the games
+- pictures and sound of Alan 3 games are not supported

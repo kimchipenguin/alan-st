@@ -1,0 +1,127 @@
+/*
+ * charset.c - Atari characters and Unicode (from MarkdownView's text.c)
+ */
+
+#include "charset.h"
+
+/* the upper half of the Atari ST character set in Unicode (the ATARIST
+   table of GNU libiconv, as in the vscode-atari-st-encoding project) */
+static const uint16_t atari_upper[128] = {
+	0x00C7, 0x00FC, 0x00E9, 0x00E2, 0x00E4, 0x00E0, 0x00E5, 0x00E7,
+	0x00EA, 0x00EB, 0x00E8, 0x00EF, 0x00EE, 0x00EC, 0x00C4, 0x00C5,
+	0x00C9, 0x00E6, 0x00C6, 0x00F4, 0x00F6, 0x00F2, 0x00FB, 0x00F9,
+	0x00FF, 0x00D6, 0x00DC, 0x00A2, 0x00A3, 0x00A5, 0x00DF, 0x0192,
+	0x00E1, 0x00ED, 0x00F3, 0x00FA, 0x00F1, 0x00D1, 0x00AA, 0x00BA,
+	0x00BF, 0x2310, 0x00AC, 0x00BD, 0x00BC, 0x00A1, 0x00AB, 0x00BB,
+	0x00E3, 0x00F5, 0x00D8, 0x00F8, 0x0153, 0x0152, 0x00C0, 0x00C3,
+	0x00D5, 0x00A8, 0x00B4, 0x2020, 0x00B6, 0x00A9, 0x00AE, 0x2122,
+	0x0133, 0x0132, 0x05D0, 0x05D1, 0x05D2, 0x05D3, 0x05D4, 0x05D5,
+	0x05D6, 0x05D7, 0x05D8, 0x05D9, 0x05DB, 0x05DC, 0x05DE, 0x05E0,
+	0x05E1, 0x05E2, 0x05E4, 0x05E6, 0x05E7, 0x05E8, 0x05E9, 0x05EA,
+	0x05DF, 0x05DA, 0x05DD, 0x05E3, 0x05E5, 0x00A7, 0x2227, 0x221E,
+	0x03B1, 0x03B2, 0x0393, 0x03C0, 0x03A3, 0x03C3, 0x00B5, 0x03C4,
+	0x03A6, 0x0398, 0x03A9, 0x03B4, 0x222E, 0x03C6, 0x2208, 0x2229,
+	0x2261, 0x00B1, 0x2265, 0x2264, 0x2320, 0x2321, 0x00F7, 0x2248,
+	0x00B0, 0x2219, 0x00B7, 0x221A, 0x207F, 0x00B2, 0x00B3, 0x00AF,
+};
+
+/* characters the ST does not have, written with the ones it has */
+static const struct {
+	uint16_t cp;
+	const char *s;
+} similar[] = {
+	{ 0x00A0, " " },            /* no-break space */
+	{ 0x00AD, "-" },            /* soft hyphen */
+	{ 0x2010, "-" }, { 0x2011, "-" }, { 0x2012, "-" },
+	{ 0x2013, "-" }, { 0x2014, "-" }, { 0x2212, "-" },
+	{ 0x2018, "'" }, { 0x2019, "'" }, { 0x201A, "'" }, { 0x2032, "'" },
+	{ 0x201C, "\"" }, { 0x201D, "\"" }, { 0x201E, "\"" }, { 0x2033, "\"" },
+	{ 0x2039, "<" }, { 0x203A, ">" },
+	{ 0x2022, "\xF9" },         /* bullet -> bullet operator */
+	{ 0x2026, "..." },
+	{ 0x20AC, "EUR" },
+	{ 0x2002, " " }, { 0x2003, " " }, { 0x2009, " " }, { 0x200A, " " },
+	{ 0x200B, "" }, { 0xFEFF, "" },  /* zero width space, byte order mark */
+	{ 0x00C1, "A" }, { 0x00C2, "A" }, { 0x00C8, "E" }, { 0x00CA, "E" },
+	{ 0x00CB, "E" }, { 0x00CC, "I" }, { 0x00CD, "I" }, { 0x00CE, "I" },
+	{ 0x00CF, "I" }, { 0x00D2, "O" }, { 0x00D3, "O" }, { 0x00D4, "O" },
+	{ 0x00D9, "U" }, { 0x00DA, "U" }, { 0x00DB, "U" }, { 0x00DD, "Y" },
+	{ 0x00FD, "y" }, { 0x00D7, "x" },
+};
+
+int tl_from_unicode(uint32_t cp, unsigned char *out, int *lossy)
+{
+	const char *s = "?";
+	int i, n;
+
+	if (cp < 0x80) {
+		out[0] = (unsigned char)cp;
+		return 1;
+	}
+	for (i = 0; i < 128; i++)
+		if (atari_upper[i] == cp) {
+			out[0] = (unsigned char)(0x80 + i);
+			return 1;
+		}
+	for (i = 0; i < (int)(sizeof similar / sizeof similar[0]); i++)
+		if (similar[i].cp == cp) {
+			s = similar[i].s;
+			break;
+		}
+	if (cp != 0xFEFF)
+		*lossy = 1;
+	for (n = 0; s[n]; n++)
+		out[n] = (unsigned char)s[n];
+	return n;
+}
+
+int tl_to_utf8(int c, unsigned char *out)
+{
+	uint32_t u = c < 0x80 ? (uint32_t)c : atari_upper[c - 0x80];
+
+	if (u < 0x80) {
+		out[0] = (unsigned char)u;
+		return 1;
+	}
+	if (u < 0x800) {
+		out[0] = (unsigned char)(0xC0 | u >> 6);
+		out[1] = (unsigned char)(0x80 | (u & 0x3F));
+		return 2;
+	}
+	out[0] = (unsigned char)(0xE0 | u >> 12);
+	out[1] = (unsigned char)(0x80 | (u >> 6 & 0x3F));
+	out[2] = (unsigned char)(0x80 | (u & 0x3F));
+	return 3;
+}
+
+/* one UTF-8 sequence at p (n bytes left): its length, 0 if invalid */
+int tl_utf8_seq(const unsigned char *p, int32_t n, uint32_t *cp)
+{
+	uint32_t c = p[0];
+	int len, i;
+
+	if (c < 0x80) {
+		*cp = c;
+		return 1;
+	}
+	if (c >= 0xC2 && c <= 0xDF)
+		len = 2, c &= 0x1F;
+	else if (c >= 0xE0 && c <= 0xEF)
+		len = 3, c &= 0x0F;
+	else if (c >= 0xF0 && c <= 0xF4)
+		len = 4, c &= 0x07;
+	else
+		return 0;
+	if (n < len)
+		return 0;
+	for (i = 1; i < len; i++) {
+		if ((p[i] & 0xC0) != 0x80)
+			return 0;
+		c = c << 6 | (p[i] & 0x3F);
+	}
+	if ((len == 3 && c < 0x800) || (len == 4 && (c < 0x10000 || c > 0x10FFFF)) ||
+	    (c >= 0xD800 && c <= 0xDFFF))
+		return 0;
+	*cp = c;
+	return len;
+}
