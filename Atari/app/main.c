@@ -75,6 +75,7 @@ static short planes, um_w, um_h;        /* of the screen */
 static int bold_prompt;
 static int game_colours = 1;             /* show the game's colours */
 static int italic_prompt;
+static int bold_text, italic_text;       /* the game's text */
 static CFTABS set_tabs;                 /* the tab cards of Settings */
 
 /* the font popups of Settings (Main, Prompt): all fonts,
@@ -86,6 +87,9 @@ static CFTABS set_tabs;                 /* the tab cards of Settings */
 static POPUP font_pop;
 static short font_ids[MAX_FONTS], font_count;
 static char font_names[MAX_FONTS][33];
+static short font_var[MAX_FONTS][4];    /* their fonts: regular, bold,
+                                           italic, bold italic; 0 none */
+static short font_shown;                /* entries of the popup */
 static int font_target;                 /* FONT_SELECT sent for: 1 prompt */
 static short inf_pfont, inf_psize;      /* ALAN.INF: PFONT */
 
@@ -212,6 +216,11 @@ void ui_menu_state(void)
 static void apply_prompt_style(void)
 {
 	tw_prompt_style((bold_prompt ? 1 : 0) | (italic_prompt ? 4 : 0));
+}
+
+static void apply_text_style(void)
+{
+	tw_text_style((bold_text ? 1 : 0) | (italic_text ? 4 : 0));
 }
 
 /* ---------------------------------------------------------------- */
@@ -366,6 +375,9 @@ static void inf_load(void)
 			} else if (sscanf(line, "VIEW %d %d %d", &a, &b, &c) >= 2) {
 				bold_prompt = a != 0;
 				italic_prompt = sscanf(line, "VIEW %d %d %d", &a, &b, &c) == 3 && c != 0;
+			} else if (sscanf(line, "TSTYLE %d %d", &a, &b) == 2) {
+				bold_text = a != 0;
+				italic_text = b != 0;
 			} else if (sscanf(line, "PICS %d", &a) == 1) {
 				pictures_set(a != 0);
 			} else if (sscanf(line, "PFONT %d %d", &a, &b) >= 1) {
@@ -408,6 +420,7 @@ static void inf_save(void)
 	if (win_place.w > 0)
 		fprintf(f, "WIN %d %d %d %d\n", win_place.x, win_place.y, win_place.w, win_place.h);
 	fprintf(f, "GAMECOL %d\n", game_colours);
+	fprintf(f, "TSTYLE %d %d\n", bold_text, italic_text);
 	if (pictures_setting() >= 0)
 		fprintf(f, "PICS %d\n", pictures_setting());
 	fprintf(f, "VIEW %d %d %d\n", bold_prompt, 0, italic_prompt);
@@ -782,74 +795,161 @@ static void drop_colour(short mx, short my, short index)
 	apply_colours();
 }
 
-/* the fonts into the font popup of Settings: the system font and the
-   GDOS ones, fixed or proportional; as many as fit on the screen, as
-   CF-Lib's popups do not scroll */
+/* the style of a font name's last words (1 bold, 2 italic), which are
+   cut off: "Lato Bold Italic" is Lato, 3.  Weights other than bold
+   (Light, Black, ...) stay families of their own. */
+static short font_style(char *name)
+{
+	static const struct { const char *w; short st; } words[] = {
+		{ "regular", 0 }, { "roman", 0 }, { "normal", 0 }, { "plain", 0 },
+		{ "bold", 1 }, { "italic", 2 }, { "oblique", 2 }, { "kursiv", 2 },
+		{ "bolditalic", 3 }, { "boldoblique", 3 }
+	};
+	short st = 0, i, found;
+
+	do {
+		char *e = name + strlen(name), *w;
+
+		while (e > name && (e[-1] == ' ' || e[-1] == '-'))
+			*--e = 0;
+		for (w = e; w > name && w[-1] != ' ' && w[-1] != '-'; w--)
+			;
+		found = 0;
+		if (w == name)
+			break;                      /* the family's name stays */
+		for (i = 0; i < (short)(sizeof words / sizeof words[0]); i++)
+			if (strcasecmp(w, words[i].w) == 0) {
+				st |= words[i].st;
+				*w = 0;
+				found = 1;
+				break;
+			}
+	} while (found);
+	return st;
+}
+
+/* the family of font id (any of its styles): its entry 0 .., -1 none */
+static short font_family(short id)
+{
+	short i, st;
+
+	for (i = 0; i < font_count; i++)
+		for (st = 0; st < 4; st++)
+			if (font_var[i][st] == id)
+				return i;
+	return -1;
+}
+
+/* for textwin: the font of style st in id's family, 0 none */
+static short font_variant(short id, short st)
+{
+	short f = font_family(id);
+
+	return f >= 0 && font_var[f][st] != id ? font_var[f][st] : 0;
+}
+
+/* a font picked in a selector: a Bold, Italic ... font becomes its
+   family's and the check boxes *bold, *italic; else id as it is */
+static short font_pick(short id, int *bold, int *italic)
+{
+	short f = font_family(id), st;
+
+	if (f < 0 || font_ids[f] == id || !font_var[f][0])
+		return id;
+	for (st = 1; st < 4; st++)
+		if (font_var[f][st] == id) {
+			*bold = (st & 1) != 0;
+			*italic = (st & 2) != 0;
+			return font_var[f][0];
+		}
+	return id;
+}
+
+/* the fonts into the font popup of Settings: the built-in one first,
+   then the system font and the GDOS ones, fixed or proportional, one
+   entry per family (its Bold and Italic fonts are what the check boxes
+   choose), A to Z; as many as fit on the screen, as CF-Lib's popups do
+   not scroll */
 static void font_popup_make(void)
 {
 	char name[40], text[48];
-	short i, n, id, w, max = gl_desk.g_h / gl_hchar - 1;
+	short i, n, id, w, st, f, max = gl_desk.g_h / gl_hchar - 1;
 
-	if (max > MAX_FONTS)
-		max = MAX_FONTS;
 	n = sys_fonts + (gdos_fonts ? gdos_count : 0);
-	/* the built-in font first: it is sorted in with the others */
 	strcpy(font_names[0], OWNFONT_NAME);
 	font_ids[0] = OWNFONT_ID;
-	w = strlen(OWNFONT_NAME);
+	memset(font_var, 0, sizeof font_var);
+	font_var[0][0] = OWNFONT_ID;
 	font_count = 1;
-	for (i = 1; i <= n && font_count < max; i++) {
+	for (i = 1; i <= n; i++) {
 		char *e;
 
 		memset(name, 0, sizeof name);
 		id = vqt_name(vh, i, name);
-		if (id < 1)
+		if (id < 1 || font_family(id) >= 0)
 			continue;
 		name[32] = 0;
 		for (e = name + strlen(name); e > name && e[-1] == ' '; )
 			*--e = 0;
-		strcpy(font_names[font_count], name);
-		if ((short)strlen(name) > w)
-			w = strlen(name);
-		font_ids[font_count++] = id;
+		st = id == 1 ? 0 : font_style(name);
+		for (f = 1; f < font_count; f++)
+			if (strcasecmp(font_names[f], name) == 0)
+				break;
+		if (f == font_count) {
+			if (font_count == MAX_FONTS)
+				continue;
+			strcpy(font_names[f], name);
+			font_count++;
+		}
+		if (!font_var[f][st])
+			font_var[f][st] = id;
 	}
-	/* A to Z, whatever the case (as in the Hugo port) */
-	for (i = 1; i < font_count; i++) {
-		short j = i, sid = font_ids[i];
+	/* each family's font in the list: the regular one, else the first */
+	for (f = 1; f < font_count; f++)
+		for (st = 3; st >= 0; st--)
+			if (font_var[f][st])
+				font_ids[f] = font_var[f][st];
+	/* A to Z, whatever the case; the built-in font stays at the top */
+	for (i = 2; i < font_count; i++) {
+		short j = i, sid = font_ids[i], sv[4];
 
 		strcpy(name, font_names[i]);
-		while (j > 0 && strcasecmp(font_names[j - 1], name) > 0) {
+		memcpy(sv, font_var[i], sizeof sv);
+		while (j > 1 && strcasecmp(font_names[j - 1], name) > 0) {
 			strcpy(font_names[j], font_names[j - 1]);
 			font_ids[j] = font_ids[j - 1];
+			memcpy(font_var[j], font_var[j - 1], sizeof sv);
 			j--;
 		}
 		strcpy(font_names[j], name);
 		font_ids[j] = sid;
+		memcpy(font_var[j], sv, sizeof sv);
 	}
 	/* the entries: "  name ", all as long */
-	for (i = 0; i < font_count; i++) {
+	font_shown = font_count < max ? font_count : max;
+	for (w = 0, i = 0; i < font_shown; i++)
+		if ((short)strlen(font_names[i]) > w)
+			w = strlen(font_names[i]);
+	for (i = 0; i < font_shown; i++) {
 		sprintf(text, "  %-*s ", w, font_names[i]);
 		if (i == 0) {
-			if (!create_popup(&font_pop, font_count, w + 3, text)) {
-				font_count = 0;
+			if (!create_popup(&font_pop, font_shown, w + 3, text)) {
+				font_shown = 0;
 				return;
 			}
 		} else if (!append_popup(&font_pop, text)) {
-			font_count = i;
+			font_shown = i;
 			break;
 		}
 	}
 }
 
-/* the entry (1 ..) of a font, 0 if it is not in the list */
+/* the entry (1 ..) of a font's family, 0 if it is not in the popup */
 static short font_entry(short id)
 {
-	short i;
+	short f = font_family(id);
 
-	for (i = 0; i < font_count; i++)
-		if (font_ids[i] == id)
-			return i + 1;
-	return 0;
+	return f >= 0 && f < font_shown ? f + 1 : 0;
 }
 
 /* the name of entry e into a popup box, cut with "..." if too long */
@@ -874,10 +974,10 @@ static void font_show(void)
 	tw_get_font(&id, &size);
 	font_box(S_FONT, font_entry(id));
 	font_box(S_PFONTBOX, font_entry(tw_get_prompt_font()));
-	set_state(viewtree, S_FONT, OS_DISABLED, font_count < 2);
-	set_state(viewtree, S_FONTLBL, OS_DISABLED, font_count < 2);
-	set_state(viewtree, S_PFONTBOX, OS_DISABLED, font_count < 2);
-	set_state(viewtree, S_PFONTLBL, OS_DISABLED, font_count < 2);
+	set_state(viewtree, S_FONT, OS_DISABLED, font_shown < 2);
+	set_state(viewtree, S_FONTLBL, OS_DISABLED, font_shown < 2);
+	set_state(viewtree, S_PFONTBOX, OS_DISABLED, font_shown < 2);
+	set_state(viewtree, S_PFONTLBL, OS_DISABLED, font_shown < 2);
 }
 
 /* a popup tree at a box of the dialog, entry cur over the box; POP_CYCLE
@@ -987,6 +1087,8 @@ static void view_fill(void)
 	set_state(viewtree, S_GAMECOL, OS_SELECTED, game_colours);
 	set_state(viewtree, S_BOLD, OS_SELECTED, bold_prompt);
 	set_state(viewtree, S_ITALIC, OS_SELECTED, italic_prompt);
+	set_state(viewtree, S_TBOLD, OS_SELECTED, bold_text);
+	set_state(viewtree, S_TITALIC, OS_SELECTED, italic_text);
 	font_show();
 	colour_show();
 }
@@ -1067,16 +1169,16 @@ static int view_exit(WDIALOG *d, short obj)
 	case S_FONTLBL:
 	case S_PFONTBOX:
 	case S_PFONTLBL:
-		if (font_count < 2)
+		if (font_shown < 2)
 			return 0;
 		tw_get_font(&id, &size);
 		if (obj == S_FONT || obj == S_FONTLBL) {
-			e = popup_at(font_pop.tree, font_count, S_FONT,
+			e = popup_at(font_pop.tree, font_shown, S_FONT,
 			             font_entry(id), mode);
 			if (e > 0 && font_ids[e - 1] != id)
 				font_alert(tw_font(font_ids[e - 1], size));
 		} else {
-			e = popup_at(font_pop.tree, font_count, S_PFONTBOX,
+			e = popup_at(font_pop.tree, font_shown, S_PFONTBOX,
 			             font_entry(tw_get_prompt_font()), mode);
 			if (e > 0 && font_ids[e - 1] != tw_get_prompt_font())
 				font_alert(tw_prompt_font(font_ids[e - 1], tw_get_prompt_size()));
@@ -1113,6 +1215,16 @@ static int view_exit(WDIALOG *d, short obj)
 	if (i != italic_prompt) {
 		italic_prompt = i;
 		apply_prompt_style();
+	}
+	i = get_state(viewtree, S_TBOLD, OS_SELECTED) != 0;
+	if (i != bold_text) {
+		bold_text = i;
+		apply_text_style();
+	}
+	i = get_state(viewtree, S_TITALIC, OS_SELECTED) != 0;
+	if (i != italic_text) {
+		italic_text = i;
+		apply_text_style();
 	}
 	return obj == S_CLOSE || obj == WD_CLOSER;
 }
@@ -1624,6 +1736,28 @@ static void drag_drop(short *msg)
 /* Font protocol                                                     */
 /* ---------------------------------------------------------------- */
 
+/* a font from a selector or the Font protocol for the text or (prompt)
+   the prompt: a Bold or Italic font of a family is the family's font
+   with the check boxes set; 1 done, 0 no such font */
+static int picked_font(int prompt, short id, short size)
+{
+	int b = prompt ? bold_prompt : bold_text;
+	int i = prompt ? italic_prompt : italic_text, r;
+
+	id = font_pick(id, &b, &i);
+	r = prompt ? tw_prompt_font(id, size) : tw_font(id, size);
+	if (r && prompt && (b != bold_prompt || i != italic_prompt)) {
+		bold_prompt = b;
+		italic_prompt = i;
+		apply_prompt_style();
+	} else if (r && !prompt && (b != bold_text || i != italic_text)) {
+		bold_text = b;
+		italic_text = i;
+		apply_text_style();
+	}
+	return r;
+}
+
 /* FONT_CHANGED from a font selector: msg[3] the window (negative: all),
    msg[4] the font ID (0: as it is), msg[5] the size in points (> 0) or
    pixels (< 0; 0: as it is).  Colour and effects are not used; the
@@ -1637,10 +1771,11 @@ static void font_changed(const short *msg)
 	tw_get_font(&id, &size);
 	if (msg[3] < 0 || msg[3] == tw_handle()) {
 		if (font_target)                /* our FONT_SELECT for the prompt */
-			r = tw_prompt_font(msg[4] > 0 ? msg[4] : tw_get_prompt_font(),
-			                   msg[5] != 0 ? msg[5] : tw_get_prompt_size());
+			r = picked_font(1, msg[4] > 0 ? msg[4] : tw_get_prompt_font(),
+			                msg[5] != 0 ? msg[5] : tw_get_prompt_size());
 		else
-			r = tw_font(msg[4] > 0 ? msg[4] : id, msg[5] != 0 ? msg[5] : size);
+			r = picked_font(0, msg[4] > 0 ? msg[4] : id,
+			                msg[5] != 0 ? msg[5] : size);
 		font_target = 0;
 		font_alert(r);
 		settings_sync();
@@ -1737,7 +1872,7 @@ static void font_select(int prompt)
 	}
 	if (do_fontsel(FS_M_XFSL | FS_M_MAGX,
 	               (char *)rs_str(prompt ? FS_PFONTSEL : FS_FONTSEL), &id, &size)) {
-		r = prompt ? tw_prompt_font(id, size) : tw_font(id, size);
+		r = picked_font(prompt, id, size);
 		font_alert(r);
 		settings_sync();
 		return;
@@ -2131,11 +2266,12 @@ int main(int argc, char **argv)
 		shut_down();
 		return 1;
 	}
+	font_popup_make();                  /* the families, for the variants */
+	tw_font_variants(font_variant);
 	if (inf_font_id != 1 || inf_font_size != 0)
 		tw_font(inf_font_id, inf_font_size);    /* if it is still there */
 	if (inf_pfont > 0)
 		tw_prompt_font(inf_pfont, inf_psize);
-	font_popup_make();
 	if (!tw_open(win_place.w > 0 ? &win_place : NULL)) {
 		alert(AL_NOWINDOW);
 		shut_down();
@@ -2146,6 +2282,7 @@ int main(int argc, char **argv)
 	tw_more_hook(game_more);
 	apply_colours();
 	apply_prompt_style();
+	apply_text_style();
 	tw_title(rs_str(FS_WINTITLE));
 	ui_menu_state();
 

@@ -3,7 +3,7 @@
  * behind ifengine.h: the description ifglk.c needs.  The source is in
  * ../../source3 and is used as it is, except that Gargoyle's glkstart.c is
  * replaced by the start-up code below (no program info; the resource file
- * is read by ifglk.c, for its pictures).
+ * is read by ifglk.c, for pictures and sounds).
  *
  * Copyright (C) 2026.
  */
@@ -74,7 +74,7 @@ alan3_main (void)
 
 const IFGLK_DESC ifglk_desc = {
     "Alan 3", "3.0", "a3c",
-    IFE_CAP_SAVE | IFE_CAP_PICTURES,
+    IFE_CAP_SAVE | IFE_CAP_PICTURES | IFE_CAP_SOUND,
     alan3_probe,
     /* IFE_IN_TEXT, QUIT, RESTART, UNDO, SAVE, RESTORE */
     { NULL, NULL, "restart", "undo", "save", "restore" },

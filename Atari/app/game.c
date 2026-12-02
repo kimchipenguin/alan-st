@@ -726,7 +726,20 @@ static void host_sound(void *ctx, const char *name, int32_t offset, int32_t leng
 	sound_stop();
 	if (!name || ui_stop || !sound_available())
 		return;
-	if (length > 0) {
+	if (name[0] == '.' && length == 0) {    /* a Blorb chunk (Alan 3) */
+		unsigned char head[8];
+
+		f = related_file(name + 1, path, sizeof path);
+		if (f && (fseek(f, offset, SEEK_SET) || fread(head, 1, 8, f) != 8 ||
+		          memcmp(head, "FORM", 4) || fseek(f, offset, SEEK_SET))) {
+			fclose(f);                      /* AIFF only: no Ogg, no MOD */
+			f = NULL;
+		}
+		if (f)
+			length = 8 + ((long)head[4] << 24 | (long)head[5] << 16 |
+			              (long)head[6] << 8 | head[7]);
+		snprintf(key, sizeof key, "#%ld", (long)offset);
+	} else if (length > 0) {
 		f = fopen(game_file, "rb");
 		if (f && fseek(f, offset, SEEK_SET) != 0) {
 			fclose(f);

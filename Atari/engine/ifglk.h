@@ -41,8 +41,8 @@ typedef struct
     /* extension of a second file of the game (Alan 2: "dat"), or NULL */
     const char *related;
 
-    /* extension of the Blorb resource file with the pictures (Alan 3:
-       "a3r"), or NULL; needs IFE_CAP_PICTURES in caps */
+    /* extension of the Blorb resource file with pictures and sounds (Alan
+       3: "a3r"), or NULL; needs IFE_CAP_PICTURES or _SOUND in caps */
     const char *blorb;
 } IFGLK_DESC;
 

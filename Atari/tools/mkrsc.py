@@ -130,7 +130,7 @@ def about_tree():
         line('A_LINE2', 'Copyright (c) Thomas Nilsson,', 4),
         line('A_LINE3', 'the Alan developers', 5),
         line('A_LINE4', 'Artistic Licence 2; GPL 2 (Glk)', 6),
-        line('A_LINE5', 'Atari GEM version 0.6', 7),
+        line('A_LINE5', 'Atari GEM version 0.7', 7),
         line('A_LINE6', 'Port by Mia Jaap', 8),
         line('A_LINE7', 'www.mia-jaap.de', 9),
         obj('A_OK', G_BUTTON, EXITBUT | DEFAULT | FLAG11, MX_SC(0), 'OK', 12, 11, 10, 1),
@@ -156,23 +156,23 @@ def settings_trees():
     # (merge_pages() in main.c), page n for tab n.  The y values are rows
     # (0 = first); layout_settings() in main.c sets the pixels for the
     # resolution, places the frame, the pages and the Close button.
-    # Objects in the same row of a page share it (Main, its popup, ...).
+    # Objects in the same row of a page share it (Text, its popup, ...).
     # S_FONT, S_PFONTBOX: popup boxes of the fonts (main.c
     # makes the popup); their text is FONT_TEXT_LEN characters, a long
     # name ends in "...".  The light buttons ("...", Reset) have no
     # indicator flag.
     LIGHT = SELECTABLE | EXIT | FL3DBAK
     fonts = obj('PAGE_FONTS', G_IBOX, NONE, NORMAL, 0, 1, 1, 34, 4, [
-        obj('S_FONTLBL', G_STRING, KEYSTR, MX_SC(0), 'Main', 0, 0, 6, 1),
+        obj('S_FONTLBL', G_STRING, KEYSTR, MX_SC(0), 'Text', 0, 0, 6, 1),
         obj('S_FONT', G_BOXTEXT, POPBOX, SHADOWED, ted(' ' * FONT_TEXT_LEN), 7, 0, 23, 1),
         obj('S_FONTSEL', G_BUTTON, LIGHT, NORMAL, '...', 31, 0, 3, 1),
-        obj('S_PFONTLBL', G_STRING, KEYSTR, MX_SC(1), 'Prompt', 0, 1, 6, 1),
-        obj('S_PFONTBOX', G_BOXTEXT, POPBOX, SHADOWED, ted(' ' * FONT_TEXT_LEN), 7, 1, 23, 1),
-        obj('S_PFONTSEL', G_BUTTON, LIGHT, NORMAL, '...', 31, 1, 3, 1),
-        obj('S_FPROMPT', G_BUTTON, NONE, MX_FRAME, ' Prompt ', 0, 2, 34, 2, [
-            obj('S_BOLD', G_BUTTON, CHECK, MX_CHECK(0), 'Bold', 1, 1, 12, 1),
-            obj('S_ITALIC', G_BUTTON, CHECK, MX_CHECK(0), 'Italics', 15, 1, 13, 1),
-        ]),
+        obj('S_TBOLD', G_BUTTON, CHECK, MX_CHECK(0), 'Bold', 7, 1, 10, 1),
+        obj('S_TITALIC', G_BUTTON, CHECK, MX_CHECK(0), 'Italics', 18, 1, 12, 1),
+        obj('S_PFONTLBL', G_STRING, KEYSTR, MX_SC(0), 'Prompt', 0, 2, 6, 1),
+        obj('S_PFONTBOX', G_BOXTEXT, POPBOX, SHADOWED, ted(' ' * FONT_TEXT_LEN), 7, 2, 23, 1),
+        obj('S_PFONTSEL', G_BUTTON, LIGHT, NORMAL, '...', 31, 2, 3, 1),
+        obj('S_BOLD', G_BUTTON, CHECK, MX_CHECK(1), 'Bold', 7, 3, 10, 1),
+        obj('S_ITALIC', G_BUTTON, CHECK, MX_CHECK(2), 'Italics', 18, 3, 12, 1),
     ])
     # colour buttons: colsel_button() (src/colsel.c) makes them USERDEFs
     colours = obj('PAGE_COLOURS', G_IBOX, NONE, NORMAL, 0, 1, 1, 34, 4, [

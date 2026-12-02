@@ -5,8 +5,9 @@
  * windows (kept as character grids; their text is the status line), memory
  * streams, saved games through the app's file callbacks, Latin-1 and
  * Unicode text, line and key input through read_line() and read_key().
- * Pictures of a Blorb resource file go to the app (IFE_CAP_PICTURES).
- * What is not: graphics windows and sound (answered as not available),
+ * Pictures and sounds of a Blorb resource file go to the app
+ * (IFE_CAP_PICTURES, IFE_CAP_SOUND).
+ * What is not: graphics windows (answered as not available),
  * hyperlinks, mouse, timers, files by name.
  *
  * Built without the engine's forced include file.  The engine runs inside
@@ -464,7 +465,7 @@ glk_tick (void)
 }
 
 static void load_blorb (void);
-static int n_picts;             /* pictures found in the Blorb */
+static int n_picts, n_snds;     /* pictures and sounds of the Blorb */
 
 glui32
 glk_gestalt_ext (glui32 sel, glui32 val, glui32 *arr, glui32 arrlen)
@@ -497,6 +498,9 @@ glk_gestalt_ext (glui32 sel, glui32 val, glui32 *arr, glui32 arrlen)
         case gestalt_DrawImage:
             load_blorb ();
             return n_picts > 0 && val == wintype_TextBuffer;
+        case gestalt_Sound:
+            load_blorb ();
+            return n_snds > 0;
         default:
             return 0;
         }
@@ -1851,19 +1855,22 @@ glk_select_poll (event_t *event)
 }
 
 
-/* ---- Blorb: the pictures of a game ------------------------------------- */
+/* ---- Blorb: the pictures and sounds of a game -------------------------- */
 
 /*
  * The resource file next to the game (Alan 3: game.a3r) is a Blorb: a FORM
  * of type IFRS whose first chunk, RIdx, says where each resource begins.
- * Only that index is read here.  A picture goes to the app as the place of
- * its chunk (picture() with a name that is just the extension, length 0);
- * the app reads and decodes it.
+ * Only that index is read here.  A picture or sound goes to the app as the
+ * place of its chunk (picture() or sound() with a name that is just the
+ * extension, length 0); the app reads and decodes it.
  */
 
 #define MAX_PICTS 400
+#define MAX_SNDS  200
 
-static struct { uint32_t number, start; } picts[MAX_PICTS];
+typedef struct { uint32_t number, start; } RESOURCE;
+
+static RESOURCE picts[MAX_PICTS], snds[MAX_SNDS];
 static int blorb_tried;
 
 static uint32_t
@@ -1896,13 +1903,15 @@ load_blorb (void)
 {
     unsigned char head[24], entry[12];
     uint32_t n, i;
+    int pictures, sounds;
     void *h;
 
     if (blorb_tried || !running)
         return;
     blorb_tried = 1;
-    if (!(ifglk_desc.caps & IFE_CAP_PICTURES) || !ifglk_desc.blorb
-        || !host->open_related || !host->picture)
+    pictures = (ifglk_desc.caps & IFE_CAP_PICTURES) && host->picture;
+    sounds = (ifglk_desc.caps & IFE_CAP_SOUND) && host->sound;
+    if (!(pictures || sounds) || !ifglk_desc.blorb || !host->open_related)
         return;
     h = host->open_related (host->ctx, ifglk_desc.blorb);
     if (!h)
@@ -1911,48 +1920,57 @@ load_blorb (void)
         && !memcmp (head + 8, "IFRS", 4) && !memcmp (head + 12, "RIdx", 4))
         {
             n = be32 (head + 20);
-            for (i = 0; i < n && n_picts < MAX_PICTS; i++)
+            for (i = 0; i < n; i++)
                 {
+                    RESOURCE *r = NULL;
+
                     if (!read_all (h, entry, 12))
                         break;
-                    if (memcmp (entry, "Pict", 4))
-                        continue;
-                    picts[n_picts].number = be32 (entry + 4);
-                    picts[n_picts].start = be32 (entry + 8);
-                    n_picts++;
+                    if (pictures && !memcmp (entry, "Pict", 4)
+                        && n_picts < MAX_PICTS)
+                        r = &picts[n_picts++];
+                    else if (sounds && !memcmp (entry, "Snd ", 4)
+                             && n_snds < MAX_SNDS)
+                        r = &snds[n_snds++];
+                    if (r)
+                        {
+                            r->number = be32 (entry + 4);
+                            r->start = be32 (entry + 8);
+                        }
                 }
         }
     host->close_save (host->ctx, h);
 }
 
-static int
-find_pict (glui32 image)
+/* the resource of that number in a list of n; NULL: not there */
+static const RESOURCE *
+find_resource (const RESOURCE *list, int n, glui32 number)
 {
     int i;
 
-    load_blorb ();
-    for (i = 0; i < n_picts; i++)
-        if (picts[i].number == image)
-            return i;
-    return -1;
+    for (i = 0; i < n; i++)
+        if (list[i].number == number)
+            return &list[i];
+    return NULL;
 }
 
 
-/* ---- Glk: pictures; what is not there ---------------------------------- */
+/* ---- Glk: pictures ----------------------------------------------------- */
 
 glui32
 glk_image_draw (winid_t win, glui32 image, glsi32 val1, glsi32 val2)
 {
+    const RESOURCE *r;
     char name[8];
-    int i;
 
     (void) val1; (void) val2;
-    i = find_pict (image);
-    if (!win || i < 0)
+    load_blorb ();
+    r = find_resource (picts, n_picts, image);
+    if (!win || !r)
         return 0;
     out_flush ();
     snprintf (name, sizeof name, ".%s", ifglk_desc.blorb);
-    host->picture (host->ctx, name, (int32_t) picts[i].start, 0);
+    host->picture (host->ctx, name, (int32_t) r->start, 0);
     return 1;
 }
 
@@ -1998,17 +2016,25 @@ glk_window_set_background_color (winid_t win, glui32 color)
     (void) win; (void) color;
 }
 
+/*
+ * Sound: one sample at a time, from the Blorb.  All channels are the one
+ * the app has: playing on any replaces what plays.
+ */
+
+static int the_channel;             /* its address is the channel */
+
 schanid_t
 glk_schannel_create (glui32 rock)
 {
     (void) rock;
-    return NULL;
+    load_blorb ();
+    return n_snds ? (schanid_t) (void *) &the_channel : NULL;
 }
 
 void
 glk_schannel_destroy (schanid_t chan)
 {
-    (void) chan;
+    glk_schannel_stop (chan);
 }
 
 schanid_t
@@ -2026,24 +2052,35 @@ glk_schannel_get_rock (schanid_t chan)
 }
 
 glui32
-glk_schannel_play (schanid_t chan, glui32 snd)
-{
-    (void) chan; (void) snd;
-    return 0;
-}
-
-glui32
 glk_schannel_play_ext (schanid_t chan, glui32 snd, glui32 repeats,
                        glui32 notify)
 {
-    (void) chan; (void) snd; (void) repeats; (void) notify;
-    return 0;
+    const RESOURCE *r;
+    char name[8];
+
+    (void) notify;
+    r = find_resource (snds, n_snds, snd);
+    if (!chan || !r || !repeats)
+        return 0;
+    out_flush ();
+    snprintf (name, sizeof name, ".%s", ifglk_desc.blorb);
+    /* repeats -1: for ever */
+    host->sound (host->ctx, name, (int32_t) r->start, 0,
+                 repeats == (glui32) -1);
+    return 1;
+}
+
+glui32
+glk_schannel_play (schanid_t chan, glui32 snd)
+{
+    return glk_schannel_play_ext (chan, snd, 1, 0);
 }
 
 void
 glk_schannel_stop (schanid_t chan)
 {
-    (void) chan;
+    if (chan && running)
+        host->sound (host->ctx, NULL, 0, 0, 0);
 }
 
 void

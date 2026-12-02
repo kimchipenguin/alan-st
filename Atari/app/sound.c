@@ -1,7 +1,9 @@
 /*
- * Alan for the Atari - sound samples (WAV) via DMA sound, from the Hugo port
+ * Alan for the Atari - sound samples (WAV, AIFF) via DMA sound, from the
+ * Hugo port
  *
- * A sample is a RIFF WAVE file: PCM, 8 or 16 bit, mono or stereo, any rate.
+ * A sample is a RIFF WAVE or an AIFF file (Alan 3, from the Blorb): PCM, 8
+ * or 16 bit, mono or stereo, any rate.
  * It is read once, mixed to mono, resampled (linear) to a rate of the
  * machine and kept in ST-RAM (the DMA reads only that); later plays of the
  * same sound come from there.  Two ways to play, the first the machine has:
@@ -236,7 +238,7 @@ void sound_volume(int vol)
 }
 
 /* ---------------------------------------------------------------- */
-/* WAV                                                               */
+/* WAV and AIFF                                                      */
 /* ---------------------------------------------------------------- */
 
 static unsigned long le32(const unsigned char *p)
@@ -253,7 +255,8 @@ static unsigned short le16(const unsigned char *p)
 typedef struct {
 	const unsigned char *data;
 	long frames;                        /* samples per channel */
-	short channels, bits;               /* 8 (unsigned) or 16 (signed) */
+	short channels, bits;               /* 8 or 16 */
+	short aiff;                         /* big-endian, 8 bit signed */
 	long rate;
 } WAV;
 
@@ -264,6 +267,7 @@ static int wav_parse(const unsigned char *d, long len, WAV *w)
 
 	if (len < 12 || memcmp(d, "RIFF", 4) || memcmp(d + 8, "WAVE", 4))
 		return 0;
+	w->aiff = 0;
 	while (at + 8 <= len) {
 		unsigned long n = le32(d + at + 4);
 		const unsigned char *c = d + at + 8;
@@ -290,21 +294,90 @@ static int wav_parse(const unsigned char *d, long len, WAV *w)
 	return 0;
 }
 
+static unsigned long be32(const unsigned char *p)
+{
+	return (unsigned long)p[0] << 24 | (unsigned long)p[1] << 16 |
+	       (unsigned long)p[2] << 8 | p[3];
+}
+
+static unsigned short be16(const unsigned char *p)
+{
+	return p[0] << 8 | p[1];
+}
+
+/* FORM AIFF (or AIFC without compression): COMM says what, SSND has it.
+   Samples of 9 to 16 bits are in two bytes, left-justified. */
+static int aiff_parse(const unsigned char *d, long len, WAV *w)
+{
+	long at = 12, room = 0, frames = 0;
+	int have_comm = 0, aifc;
+
+	if (len < 12 || memcmp(d, "FORM", 4))
+		return 0;
+	aifc = !memcmp(d + 8, "AIFC", 4);
+	if (!aifc && memcmp(d + 8, "AIFF", 4))
+		return 0;
+	w->aiff = 1;
+	w->data = NULL;
+	while (at + 8 <= len) {
+		unsigned long n = be32(d + at + 4);
+		const unsigned char *c = d + at + 8;
+
+		if (n > (unsigned long)(len - at - 8))
+			n = len - at - 8;           /* a cut file: what there is */
+		if (!memcmp(d + at, "COMM", 4) && n >= 18) {
+			short bits = be16(c + 6);
+			short e = (be16(c + 8) & 0x7fff) - 16383;
+
+			if (aifc && (n < 22 || memcmp(c + 18, "NONE", 4)))
+				return 0;
+			w->channels = be16(c);
+			frames = be32(c + 2);
+			w->bits = bits <= 8 ? 8 : 16;
+			/* the rate: an 80 bit float; its top 32 bits will do */
+			w->rate = e >= 0 && e <= 30 ? (long)(be32(c + 10) >> (31 - e)) : 0;
+			if (w->channels < 1 || w->channels > 2 || w->rate < 1000 ||
+			    bits < 1 || bits > 16)
+				return 0;
+			have_comm = 1;
+		} else if (!memcmp(d + at, "SSND", 4) && n >= 8) {
+			unsigned long skip = be32(c);
+
+			if (skip <= n - 8) {
+				w->data = c + 8 + skip;
+				room = n - 8 - skip;
+			}
+		}
+		at += 8 + n + (n & 1);
+	}
+	if (!have_comm || !w->data)
+		return 0;
+	w->frames = room / (w->channels * (w->bits / 8));
+	if (frames > 0 && frames < w->frames)
+		w->frames = frames;
+	return w->frames > 0;
+}
+
 /* sample i as 16 bit mono */
 static short wav_get(const WAV *w, long i)
 {
 	const unsigned char *p;
+	short l, r;
 
 	if (w->bits == 8) {
 		p = w->data + i * w->channels;
+		l = w->aiff ? (signed char)p[0] : p[0] - 128;
 		if (w->channels == 1)
-			return (p[0] - 128) << 8;
-		return (p[0] + p[1] - 256) << 7;
+			return l << 8;
+		r = w->aiff ? (signed char)p[1] : p[1] - 128;
+		return (l + r) << 7;
 	}
 	p = w->data + i * 2 * w->channels;
+	l = (short)(w->aiff ? be16(p) : le16(p));
 	if (w->channels == 1)
-		return (short)le16(p);
-	return ((long)(short)le16(p) + (short)le16(p + 2)) >> 1;
+		return l;
+	r = (short)(w->aiff ? be16(p + 2) : le16(p + 2));
+	return ((long)l + r) >> 1;
 }
 
 /* the rate for a WAV: the lowest of the machine not below it, at most
@@ -407,7 +480,8 @@ int sound_play(FILE *f, long len, const char *key, int loop)
 		d = malloc(len);
 		if (!d)
 			return 0;
-		if (fread(d, 1, len, f) == (size_t)len && wav_parse(d, len, &w))
+		if (fread(d, 1, len, f) == (size_t)len &&
+		    (wav_parse(d, len, &w) || aiff_parse(d, len, &w)))
 			ok = convert(&w, s);
 		free(d);
 		if (!ok) {

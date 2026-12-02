@@ -224,7 +224,7 @@ bin/ALAN.APP bin/ALANTEST.APP bin/ALANV4E.APP: $(APPSRC) $(APPHDRS)
 
 # ---- the release: the files in Dist/, and the same as a ZIP ----------------
 
-VERSION  = 06
+VERSION  = 07
 PKG      = Dist
 DISTFILES = ALAN.APP ALANV4E.APP ALAN.RSC ENGINES IMGLOAD.TTP IMGLDV4E.TTP CODECS \
             COPYING.TXT FONTLIC.TXT SOURCE.ZIP

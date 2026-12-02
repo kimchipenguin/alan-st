@@ -136,7 +136,7 @@ typedef struct
                     const char *answer);
 
     /* resources: where in which file; sound with name NULL stops.  A
-       picture name that starts with '.' is an extension: the file next to
+       picture or sound name that starts with '.' is an extension: the file next to
        the game with it; length 0 then means that a Blorb chunk (type and
        length, then the picture) starts at offset */
     void (*picture)(void *ctx, const char *name, int32_t offset,

@@ -68,6 +68,10 @@ void  tw_colours(short fg, short bg);
 void  tw_get_colours(short *fg, short *bg);
 /* the prompt and typed commands: VDI effects, 1 bold, 4 italics */
 void  tw_prompt_style(short fx);
+/* the same for the game's text */
+void  tw_text_style(short fx);
+/* fn(id, FW style) gives the Bold, Italic ... font of id's family, 0 none */
+void  tw_font_variants(short (*fn)(short id, short st));
 /* the colour of the prompt and the commands, -1: the text colour */
 void  tw_prompt_colour(short c);
 /* their font, any kind, at size (points > 0, pixels < 0, 0 the size of

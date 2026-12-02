@@ -71,6 +71,10 @@ typedef struct {
 	short base;                         /* top of the cell to the baseline */
 	short ital_off;                     /* italic runs start this far right */
 	unsigned short w[FW_STYLES][256];   /* the widths of the characters */
+	short var[FW_STYLES];               /* the VDI font of each style: a
+	                                       Bold, Italic ... font of the
+	                                       family, else id */
+	short vfx[FW_STYLES];               /* the effects the VDI adds to it */
 } TFONT;
 
 static char *buf;
@@ -86,6 +90,9 @@ static short fg = G_BLACK, bg = G_WHITE;    /* text colours */
 static short prompt_fx;                 /* VDI effects of the prompt and
                                            the commands: 1 bold, 4 italics */
 static short prompt_col = -1;           /* their colour; -1: the text's */
+static short text_fx;                   /* of the game's text, added to
+                                           the game's own styles */
+static short (*variant_of)(short id, short st);  /* tw_font_variants() */
 static short pfont_id, pfont_size;      /* their font; 0: the main one;
                                            size 0: that of the main one */
 static short pic_h;                     /* picture at the top */
@@ -109,7 +116,8 @@ static short ch_p, base_p;              /* of a row with prompt or command
 static short font_id = 1, font_size;    /* tw_font(); size 0: standard */
 static TFONT tf[2];
 static TFONT spare;                     /* a font being tried */
-static short cur_font = -1;             /* the font vh has: 0, 1; -1 none */
+static short cur_font = -1;             /* the font vh has: slot (0, 1)
+                                           * FW_STYLES + style; -1 none */
 static short nfonts = 1;                /* fonts of the workstation */
 static unsigned short split_w[256];     /* every character 8 pixels */
 static int rewrap_due;                  /* the widths changed */
@@ -242,8 +250,9 @@ static int is_vector(short id)
 	return 0;
 }
 
-/* t's font and size on vh; its cell width and height into *w, *h */
-static void font_apply(const TFONT *t, short *w, short *h)
+/* t's font (or the variant vid of it) and size on vh; its cell width and
+   height into *w, *h */
+static void font_apply_id(const TFONT *t, short vid, short *w, short *h)
 {
 	short d, wchar, hchar;
 
@@ -254,7 +263,7 @@ static void font_apply(const TFONT *t, short *w, short *h)
 		vst_alignment(vh, 0, 5, &d, &d);
 		return;
 	}
-	vst_font(vh, t->id);
+	vst_font(vh, vid);
 	if (t->size > 0) {
 		if (t->vector)
 			vst_arbpt(vh, t->size, &d, &d, w, h);
@@ -269,15 +278,26 @@ static void font_apply(const TFONT *t, short *w, short *h)
 	vst_alignment(vh, 0, 5, &d, &d);    /* left, top */
 }
 
-/* vh in font k (0 the main one, 1 that of the prompt) */
-static void use_font(short k)
+static void font_apply(const TFONT *t, short *w, short *h)
+{
+	font_apply_id(t, t->id, w, h);
+}
+
+/* vh in font k (0 the main one, 1 that of the prompt), the VDI font of
+   style st (FW_...) of it */
+static void use_style(short k, short st)
 {
 	short d;
 
-	if (cur_font == k)
+	if (cur_font == k * FW_STYLES + st)
 		return;
-	font_apply(&tf[k], &d, &d);
-	cur_font = k;
+	font_apply_id(&tf[k], tf[k].var[st], &d, &d);
+	cur_font = k * FW_STYLES + st;
+}
+
+static void use_font(short k)
+{
+	use_style(k, 0);
 }
 
 /* the effects given to the VDI for t: its italics of a bitmap font cut the
@@ -285,6 +305,47 @@ static void use_font(short k)
 static short vdi_effects(const TFONT *t, short fx)
 {
 	return t->vector ? fx : fx & ~4;
+}
+
+/* the effects fx in font k: the font of the style on vh; the effects the
+   VDI still has to add (not the ones a variant font has) */
+static short style_fx(short k, short fx)
+{
+	short st = FW_STYLE(fx);
+
+	use_style(k, st);
+	return tf[k].vfx[st] | (fx & ~5);
+}
+
+/* the fonts of t's styles: Bold, Italic and Bold Italic fonts of its
+   family (main.c knows them), else the VDI's effects on it */
+static void find_variants(TFONT *t)
+{
+	short st, v[FW_STYLES];
+
+	for (st = 0; st < FW_STYLES; st++)
+		v[st] = st && variant_of && t->id != 1 && t->id != OWNFONT_ID
+		        ? variant_of(t->id, st) : 0;
+	t->var[0] = t->id;
+	t->vfx[0] = 0;
+	t->var[FW_BOLD] = v[FW_BOLD] ? v[FW_BOLD] : t->id;
+	t->vfx[FW_BOLD] = v[FW_BOLD] ? 0 : 1;
+	t->var[FW_ITALIC] = v[FW_ITALIC] ? v[FW_ITALIC] : t->id;
+	t->vfx[FW_ITALIC] = v[FW_ITALIC] ? 0 : 4;
+	st = FW_BOLD | FW_ITALIC;
+	if (v[st]) {
+		t->var[st] = v[st];
+		t->vfx[st] = 0;
+	} else if (v[FW_ITALIC]) {
+		t->var[st] = v[FW_ITALIC];
+		t->vfx[st] = 1;
+	} else if (v[FW_BOLD]) {
+		t->var[st] = v[FW_BOLD];
+		t->vfx[st] = 4;
+	} else {
+		t->var[st] = t->id;
+		t->vfx[st] = 5;
+	}
 }
 
 /* the widths of all characters in all styles.  vqt_extent() of one
@@ -301,8 +362,11 @@ static void measure(TFONT *t)
 
 	t->ital_off = 0;
 	for (st = 0; st < FW_STYLES; st++) {
-		vst_effects(vh, vdi_effects(t, (st & FW_BOLD ? 1 : 0) |
-		                               (st & FW_ITALIC ? 4 : 0)));
+		short d;
+
+		if (t->var[st] != t->id)
+			font_apply_id(t, t->var[st], &d, &d);
+		vst_effects(vh, vdi_effects(t, t->vfx[st]));
 		vqt_extent(vh, "M", ext);
 		e1 = ext[2] - ext[0];
 		vqt_extent(vh, "MM", ext);
@@ -322,11 +386,13 @@ static void measure(TFONT *t)
 			x = ext[2] - ext[0] - extra;
 			t->w[st][c] = x > 0 ? x : 0;
 		}
+		if (t->var[st] != t->id)
+			font_apply_id(t, t->id, &d, &d);
 	}
 	vst_effects(vh, 0);
 	/* bitmap fonts are slanted by the VDI: about a quarter of the
 	   height looks right (TxtView, the system font on TOS 2.06) */
-	if (!t->vector && t->ital_off == 0)
+	if (!t->vector && (t->vfx[FW_ITALIC] & 4) && t->ital_off == 0)
 		t->ital_off = t->lh / 4;
 	for (c = 'a'; c <= 'z'; c++)
 		sum += t->w[0][c];
@@ -359,6 +425,7 @@ static int font_load(TFONT *t, short id, short size)
 
 		t->id = id;
 		t->size = size;
+		find_variants(t);
 		t->vector = t->mono = t->ital_off = 0;
 		t->lh = OWNFONT_HEIGHT;
 		t->base = OWNFONT_BASE;
@@ -376,6 +443,7 @@ static int font_load(TFONT *t, short id, short size)
 	t->id = id;
 	t->size = size;
 	t->vector = id != 1 && is_vector(id);
+	find_variants(t);
 	font_apply(t, &cellw, &cellh);
 	vst_rotation(vh, 0);
 	vst_effects(vh, 0);
@@ -440,9 +508,9 @@ static void layout_fonts(void)
 		if ((below & A_KIND) == 1)
 			wr.wt[below] = p->w[p->mono ? 0 : FW_STYLE(prompt_fx)];
 		else if ((below & A_KIND) == 2)
-			wr.wt[below] = m->w[m->mono ? 0 : FW_BOLD];
+			wr.wt[below] = m->w[m->mono ? 0 : FW_STYLE(text_fx | 1)];
 		else
-			wr.wt[below] = m->w[m->mono ? 0 : FW_STYLE(fx)];
+			wr.wt[below] = m->w[m->mono ? 0 : FW_STYLE(fx | text_fx)];
 	}
 	cw = m->cw;
 	ch = m->lh;
@@ -690,10 +758,10 @@ static void fill(const RECT *r, short colour)
 static short effects(unsigned char a)
 {
 	if ((a & A_KIND) == 2)
-		return 1;
+		return text_fx | 1;
 	if ((a & A_KIND) == 1)
 		return prompt_fx;
-	return ((a & A_BOLD) ? 1 : 0) | ((a & A_ITALIC) ? 4 : 0) |
+	return text_fx | ((a & A_BOLD) ? 1 : 0) | ((a & A_ITALIC) ? 4 : 0) |
 	       ((a & A_UNDER) ? 8 : 0);
 }
 
@@ -762,7 +830,7 @@ static void draw_run(short x, short y, const char *s, short n, unsigned char a,
 		vswr_mode(vh, MD_TRANS);
 		return;
 	}
-	use_font(k);
+	fx = style_fx(k, fx);               /* what the VDI adds */
 	vst_effects(vh, vdi_effects(t, fx));
 	if ((fx & 4) && !t->vector)
 		draw_slanted(x, y + base - t->base, t->lh, seg);
@@ -798,7 +866,7 @@ static short advance(const char *s, short n)
 static void cursor_place(long r, long off, int letter, short *x, short *w)
 {
 	long start = rows[r].start;
-	short n = rows[r].len, i = 0, j, p;
+	short n = rows[r].len, i = 0, j, p, k;
 	unsigned char a;
 
 	*x = work.x + mx + row_indent(r);
@@ -822,15 +890,14 @@ static void cursor_place(long r, long off, int letter, short *x, short *w)
 		return;
 	}
 	a = attr[start + i];
-	use_font((a & A_KIND) == 1 ? pslot() : 0);
-	vst_effects(vh, vdi_effects(&tf[(a & A_KIND) == 1 ? pslot() : 0], effects(a)));
+	k = (a & A_KIND) == 1 ? pslot() : 0;
+	vst_effects(vh, vdi_effects(&tf[k], style_fx(k, effects(a))));
 	p = (short)(off - i);
 	*x += advance(buf + start + i, p);
 	if (letter)
 		*w = advance(buf + start + i, p + 1) - advance(buf + start + i, p);
 	else {
-		vst_effects(vh, vdi_effects(&tf[pslot()], effects(1)));
-		use_font(pslot());
+		vst_effects(vh, vdi_effects(&tf[pslot()], style_fx(pslot(), effects(1))));
 		*w = advance("n", 1);
 	}
 	vst_effects(vh, 0);
@@ -2040,6 +2107,29 @@ static void fonts_changed(int resize)
 	set_sliders();
 	redraw(&work);
 	mark_drawn();
+}
+
+/* the effects of the game's text: 1 bold, 4 italics */
+void tw_text_style(short fx)
+{
+	const unsigned short *old = wr.wt[0];
+
+	text_fx = fx;
+	layout_fonts();
+	if (wr.wt[0] != old)
+		fonts_changed(0);               /* other widths: other rows */
+	else if (win >= 0)
+		redraw(&work);
+}
+
+/* fn: the font of style st in a family (0 none); the fonts again */
+void tw_font_variants(short (*fn)(short id, short st))
+{
+	variant_of = fn;
+	if (tf[0].id) {
+		load_fonts();
+		fonts_changed(0);
+	}
 }
 
 void tw_prompt_style(short fx)
