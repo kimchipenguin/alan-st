@@ -54,11 +54,16 @@ for cpu in ("000", "020"):
     for ldg in ("ALAN2.LDG", "ALAN3.LDG"):
         if (here / "bin/ENGINES" / cpu / ldg).exists():
             shutil.copy(here / "bin/ENGINES" / cpu / ldg, c / "ENGINES" / cpu / ldg)
+for helper in ("IMGLOAD.TTP",):
+    shutil.copy(here / "bin" / helper, c / helper)
+(c / "CODECS").mkdir(exist_ok=True)
+for ldg in (here / "build/codecs/out").glob("*.LDG"):
+    shutil.copy(ldg, c / "CODECS" / ldg.name)
 (work / "home").mkdir(exist_ok=True)
 shots.mkdir(parents=True, exist_ok=True)
 shutil.copy(here / ("bin/ALANTEST.APP" if tst is not None else "bin/ALAN.APP"), c / "ALAN.APP")
 shutil.copy(here / "bin/ALAN.RSC", c / "ALAN.RSC")
-for f in ["ALAN.TST"] + ([] if keep else ["ALAN.INF"]):
+for f in ["ALAN.TST", "GAME.A3R"] + ([] if keep else ["ALAN.INF"]):
     (c / f).unlink(missing_ok=True)
 if game:
     gname = "GAME" + game.suffix.upper()
@@ -66,6 +71,8 @@ if game:
     for rel in game.parent.glob(game.stem + ".*"):
         if rel.suffix.lower() == ".dat":        # Alan 2: the second file
             shutil.copy(rel, c / "GAME.DAT")
+        if rel.suffix.lower() == ".a3r":        # Alan 3: the pictures
+            shutil.copy(rel, c / "GAME.A3R")
     if (game.parent / "sounds").is_dir():
         shutil.copytree(game.parent / "sounds", c / "SOUNDS", dirs_exist_ok=True)
 if tst is not None:
@@ -74,7 +81,7 @@ if tst is not None:
 if os.environ.get("COLORS"):        # Falcon: SETMODE.PRG sets the video mode at boot
     (c / "AUTO").mkdir(exist_ok=True)
     shutil.copy(pathlib.Path.home() / "Develop/spareApps/SPARETME/test/falcon/SETMODE.PRG", c / "AUTO/SETMODE.PRG")
-    (c / "AUTO/SETMODE.INF").write_text("colors = %s\nmonitor = vga\n" % os.environ["COLORS"])
+    (c / "AUTO/SETMODE.INF").write_text("colors = %s\nmonitor = %s\n" % (os.environ["COLORS"], "tv" if monitor in ("rgb", "tv") else monitor))
 
 env = dict(os.environ, HOME=str(work / "home"))
 fifo = work / ("fifo-" + name)

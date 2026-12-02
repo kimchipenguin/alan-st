@@ -5,8 +5,9 @@
  * windows (kept as character grids; their text is the status line), memory
  * streams, saved games through the app's file callbacks, Latin-1 and
  * Unicode text, line and key input through read_line() and read_key().
- * What is not: graphics and sound (answered as not available), hyperlinks,
- * mouse, timers, files by name.
+ * Pictures of a Blorb resource file go to the app (IFE_CAP_PICTURES).
+ * What is not: graphics windows and sound (answered as not available),
+ * hyperlinks, mouse, timers, files by name.
  *
  * Built without the engine's forced include file.  The engine runs inside
  * the library: nothing here relies on what the C library set up at start.
@@ -462,6 +463,9 @@ glk_tick (void)
 {
 }
 
+static void load_blorb (void);
+static int n_picts;             /* pictures found in the Blorb */
+
 glui32
 glk_gestalt_ext (glui32 sel, glui32 val, glui32 *arr, glui32 arrlen)
 {
@@ -487,6 +491,12 @@ glk_gestalt_ext (glui32 sel, glui32 val, glui32 *arr, glui32 arrlen)
         case gestalt_Unicode:
         case gestalt_LineInputEcho:
             return 1;
+        case gestalt_Graphics:
+            load_blorb ();
+            return n_picts > 0;
+        case gestalt_DrawImage:
+            load_blorb ();
+            return n_picts > 0 && val == wintype_TextBuffer;
         default:
             return 0;
         }
@@ -1841,22 +1851,117 @@ glk_select_poll (event_t *event)
 }
 
 
-/* ---- Glk: what is not there -------------------------------------------- */
+/* ---- Blorb: the pictures of a game ------------------------------------- */
+
+/*
+ * The resource file next to the game (Alan 3: game.a3r) is a Blorb: a FORM
+ * of type IFRS whose first chunk, RIdx, says where each resource begins.
+ * Only that index is read here.  A picture goes to the app as the place of
+ * its chunk (picture() with a name that is just the extension, length 0);
+ * the app reads and decodes it.
+ */
+
+#define MAX_PICTS 400
+
+static struct { uint32_t number, start; } picts[MAX_PICTS];
+static int blorb_tried;
+
+static uint32_t
+be32 (const unsigned char *p)
+{
+    return (uint32_t) p[0] << 24 | (uint32_t) p[1] << 16
+           | (uint32_t) p[2] << 8 | p[3];
+}
+
+/* exactly size bytes from the app's file */
+static int
+read_all (void *h, void *buf, int32_t size)
+{
+    unsigned char *p = buf;
+
+    while (size > 0)
+        {
+            int32_t got = host->read_save (host->ctx, h, p, size);
+
+            if (got <= 0)
+                return 0;
+            p += got;
+            size -= got;
+        }
+    return 1;
+}
+
+static void
+load_blorb (void)
+{
+    unsigned char head[24], entry[12];
+    uint32_t n, i;
+    void *h;
+
+    if (blorb_tried || !running)
+        return;
+    blorb_tried = 1;
+    if (!(ifglk_desc.caps & IFE_CAP_PICTURES) || !ifglk_desc.blorb
+        || !host->open_related || !host->picture)
+        return;
+    h = host->open_related (host->ctx, ifglk_desc.blorb);
+    if (!h)
+        return;
+    if (read_all (h, head, 24) && !memcmp (head, "FORM", 4)
+        && !memcmp (head + 8, "IFRS", 4) && !memcmp (head + 12, "RIdx", 4))
+        {
+            n = be32 (head + 20);
+            for (i = 0; i < n && n_picts < MAX_PICTS; i++)
+                {
+                    if (!read_all (h, entry, 12))
+                        break;
+                    if (memcmp (entry, "Pict", 4))
+                        continue;
+                    picts[n_picts].number = be32 (entry + 4);
+                    picts[n_picts].start = be32 (entry + 8);
+                    n_picts++;
+                }
+        }
+    host->close_save (host->ctx, h);
+}
+
+static int
+find_pict (glui32 image)
+{
+    int i;
+
+    load_blorb ();
+    for (i = 0; i < n_picts; i++)
+        if (picts[i].number == image)
+            return i;
+    return -1;
+}
+
+
+/* ---- Glk: pictures; what is not there ---------------------------------- */
 
 glui32
 glk_image_draw (winid_t win, glui32 image, glsi32 val1, glsi32 val2)
 {
-    (void) win; (void) image; (void) val1; (void) val2;
-    return 0;
+    char name[8];
+    int i;
+
+    (void) val1; (void) val2;
+    i = find_pict (image);
+    if (!win || i < 0)
+        return 0;
+    out_flush ();
+    snprintf (name, sizeof name, ".%s", ifglk_desc.blorb);
+    host->picture (host->ctx, name, (int32_t) picts[i].start, 0);
+    return 1;
 }
 
 glui32
 glk_image_draw_scaled (winid_t win, glui32 image, glsi32 val1, glsi32 val2,
                        glui32 width, glui32 height)
 {
-    (void) win; (void) image; (void) val1; (void) val2;
     (void) width; (void) height;
-    return 0;
+    return glk_image_draw (win, image, val1, val2);
 }
 
 glui32

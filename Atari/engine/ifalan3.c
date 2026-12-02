@@ -2,7 +2,8 @@
  * ifalan3.c - the Alan 3 interpreter (Arun 3, Thomas Nilsson) as an engine
  * behind ifengine.h: the description ifglk.c needs.  The source is in
  * ../../source3 and is used as it is, except that Gargoyle's glkstart.c is
- * replaced by the start-up code below (no resource file, no program info).
+ * replaced by the start-up code below (no program info; the resource file
+ * is read by ifglk.c, for its pictures).
  *
  * Copyright (C) 2026.
  */
@@ -36,7 +37,7 @@ glkunix_argumentlist_t glkunix_arguments[] = {
     { NULL, glkunix_arg_End, NULL }
 };
 
-/* glkstart.c without the Gargoyle and blorb parts */
+/* glkstart.c without the Gargoyle and Blorb parts */
 int
 glkunix_startup_code (glkunix_startup_t *data)
 {
@@ -73,11 +74,12 @@ alan3_main (void)
 
 const IFGLK_DESC ifglk_desc = {
     "Alan 3", "3.0", "a3c",
-    IFE_CAP_SAVE,
+    IFE_CAP_SAVE | IFE_CAP_PICTURES,
     alan3_probe,
     /* IFE_IN_TEXT, QUIT, RESTART, UNDO, SAVE, RESTORE */
     { NULL, NULL, "restart", "undo", "save", "restore" },
     NULL,
     alan3_main,
-    NULL
+    NULL,
+    "a3r"
 };

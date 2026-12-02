@@ -42,6 +42,7 @@
 #include <string.h>
 #include "textwin.h"
 #include "nopic.h"
+#include "pictures.h"
 #include "ownfont.h"
 #include "wrap.h"
 
@@ -520,8 +521,8 @@ static short pcolour(void)
 static short pic_height(void)
 {
 	if (split)
-		return pw_embed_height(work.w, work.h) > 0 ? fs_pic_height() : 0;
-	return pw_embed_height(work.w, work.h);
+		return pictures_height(work.w, work.h) > 0 ? fs_pic_height() : 0;
+	return pictures_height(work.w, work.h);
 }
 
 /* rows with prompt or command letters are higher (a prompt font of its
@@ -898,7 +899,7 @@ static void draw_area(const RECT *clip)
 			if (split)
 				fs_picture(pic_h);
 			else
-				pw_draw_in(&p, &pc);
+				pictures_draw(&p, &pc);
 		}
 	}
 	if (!rc_clip(&c, &t))
@@ -2067,6 +2068,15 @@ int tw_drop_target(short x, short y)
 	v_get_pixel(vh, x, y, &pel, &index);
 	graf_mouse(M_ON, NULL);
 	return (index == fg || index == pcolour()) && index != bg ? 2 : 1;
+}
+
+int tw_pic_room(short *w, short *h)
+{
+	if (win < 0 || iconified)
+		return 0;
+	*w = work.w;
+	*h = work.h;
+	return 1;
 }
 
 int tw_pic_visible(void)

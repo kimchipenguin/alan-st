@@ -78,7 +78,8 @@ short tw_get_prompt_size(void);         /* the size in use */
 /* a colour drop at x, y: 0 not on the text, 1 the ground, 2 a letter */
 int   tw_drop_target(short x, short y);
 
-/* the picture at the top of the window (picwin.c) */
+/* the picture at the top of the window (pictures.c) */
+int   tw_pic_room(short *w, short *h);   /* the window's inside; 0: none */
 int   tw_pic_visible(void);
 void  tw_pic_changed(void);
 

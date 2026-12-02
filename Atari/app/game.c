@@ -20,6 +20,7 @@
 #include "ifload.h"
 #include "sound.h"
 #include "textwin.h"
+#include "pictures.h"
 
 #define LINE_MAX    250
 
@@ -623,9 +624,61 @@ static int32_t host_hint(void *ctx, const char *question, const char *gentle,
 	return 1;
 }
 
+/* a file next to the game with another extension (Alan 2: .DAT, Alan 3:
+   .A3R): open, its name in path */
+static FILE *related_file(const char *ext, char *path, size_t size)
+{
+	int dot = -1, i, variant;
+	FILE *f;
+
+	for (i = 0; game_file[i]; i++) {
+		if (game_file[i] == '\\' || game_file[i] == '/' || game_file[i] == ':')
+			dot = -1;
+		else if (game_file[i] == '.')
+			dot = i;
+	}
+	if (dot < 0)
+		dot = i;
+	if (dot + strlen(ext) + 2 > size)
+		return NULL;
+	for (variant = 0; variant < 2; variant++) {
+		int k;
+
+		memcpy(path, game_file, dot);
+		path[dot] = '.';
+		for (k = 0; ext[k]; k++)
+			path[dot + 1 + k] = variant ? ext[k] & ~0x20 : ext[k];
+		path[dot + 1 + k] = 0;
+		f = fopen(path, "rb");
+		if (f)
+			return f;
+	}
+	return NULL;
+}
+
+static void *host_open_related(void *ctx, const char *ext)
+{
+	char path[320];
+
+	(void)ctx;
+	return related_file(ext, path, sizeof path);
+}
+
+/* a picture: ".a3r" and the place of its chunk there (see ifengine.h) */
 static void host_picture(void *ctx, const char *name, int32_t offset, int32_t length)
 {
-	(void)ctx; (void)name; (void)offset; (void)length;
+	char path[320];
+	FILE *f;
+
+	(void)ctx;
+	if (!name || name[0] != '.' || length != 0)
+		return;
+	f = related_file(name + 1, path, sizeof path);
+	if (!f)
+		return;
+	fclose(f);
+	tw_flush();
+	pictures_show(path, offset);
 }
 
 /*
@@ -716,39 +769,6 @@ static void host_fatal(void *ctx, const char *message)
 	alert(no_memory ? AL_GAMEMEM : AL_FATAL);
 }
 
-/* a file next to the game with another extension (Alan 2: .DAT) */
-static void *host_open_related(void *ctx, const char *ext)
-{
-	char path[320];
-	int dot = -1, i, variant;
-	FILE *f;
-
-	(void)ctx;
-	for (i = 0; game_file[i]; i++) {
-		if (game_file[i] == '\\' || game_file[i] == '/' || game_file[i] == ':')
-			dot = -1;
-		else if (game_file[i] == '.')
-			dot = i;
-	}
-	if (dot < 0)
-		dot = i;
-	if (dot + strlen(ext) + 2 > sizeof path)
-		return NULL;
-	for (variant = 0; variant < 2; variant++) {
-		int k;
-
-		memcpy(path, game_file, dot);
-		path[dot] = '.';
-		for (k = 0; ext[k]; k++)
-			path[dot + 1 + k] = variant ? ext[k] & ~0x20 : ext[k];
-		path[dot + 1 + k] = 0;
-		f = fopen(path, "rb");
-		if (f)
-			return f;
-	}
-	return NULL;
-}
-
 static const IFE_HOST host = {
 	sizeof(IFE_HOST), NULL,
 	host_alloc, host_resize, host_release,
@@ -774,6 +794,7 @@ void game_unload(void)
 	game = NULL;
 	engine = NULL;
 	sound_flush();                  /* quiet, and the samples gone */
+	pictures_clear();
 	free_leftovers();
 	ife_unload(&plugin);
 }

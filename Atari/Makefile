@@ -170,14 +170,41 @@ bin/IFRUN3.TOS: $(TOSSRC) client/ifload.h include/ifengine.h
 # 68000 and ColdFire; the 68000 program loads the engine that suits the CPU.
 # Needs CF-Lib, GEMlib and libldg in the sysroot.
 APPSRC   = app/main.c app/game.c app/textwin.c app/wrap.c app/charset.c \
-           app/aesfix.c app/cftabs.c app/colsel.c app/recent.c app/ownfont.c app/sound.c app/clip.c client/ifload.c
+           app/aesfix.c app/cftabs.c app/colsel.c app/recent.c app/ownfont.c app/sound.c app/clip.c \
+           app/pic.c app/pictures.c client/ifload.c
 APPHDRS  = $(wildcard app/*.h) client/ifload.h include/ifengine.h build/app/alan_rsc.h
 APPFLAGS = -O2 -fomit-frame-pointer -Wall -Iapp -Ibuild/app -Iinclude -Iclient
 APPLINK  = -Wl,--wrap=mt_wind_create_grect
 APPLIBS  = -lcflib -lgem -lldg -lm
 APPSTACK = 65536
 
-app: ldg bin/ALAN.APP bin/ALANV4E.APP bin/ALAN.RSC
+app: ldg bin/ALAN.APP bin/ALANV4E.APP bin/ALAN.RSC bin/IMGLOAD.TTP bin/IMGLDV4E.TTP
+
+# ---- pictures: the helper that runs the codecs, and the codecs -------------
+
+# IMGLOAD.TTP (helper/imgload.c) decodes in a process of its own, so a
+# broken codec cannot take the program down; small with libcmini
+LIBCMINI ?= $(HOME)/Develop/tools-src/libcmini
+SYSROOT   = $(shell $(CROSS) -print-sysroot)
+HFLAGS    = -O2 -fomit-frame-pointer -Wall -nostdinc -I$(LIBCMINI)/include \
+            -isystem $(shell $(CROSS) -print-file-name=include) \
+            -idirafter $(SYSROOT)/usr/include
+bin/IMGLOAD.TTP:  HCPU = $(CPU_000)
+bin/IMGLOAD.TTP:  HLIB = $(LIBCMINI)/build
+bin/IMGLDV4E.TTP: HCPU = $(CPU_V4E)
+bin/IMGLDV4E.TTP: HLIB = $(LIBCMINI)/build/m5475
+bin/IMGLOAD.TTP bin/IMGLDV4E.TTP: helper/imgload.c
+	@mkdir -p bin build/helper
+	$(CROSS) $(HCPU) $(HFLAGS) -c -o build/helper/$(@F).o helper/imgload.c
+	$(CROSS) $(HCPU) -nostdlib -o $@ $(HLIB)/objs/crt0.o build/helper/$(@F).o -lldg -L$(HLIB) -lgcc -lcmini -lgcc
+	$(CROSS:%gcc=%strip) -s $@
+	$(STACK) -s --size=8192 $@
+
+# zView's JPG and PNG codecs (needs the z-tools and libshare sources, see
+# tools/build_codecs.sh)
+CODECS = build/codecs/out
+codecs $(CODECS)/JPG.LDG:
+	tools/build_codecs.sh
 
 # the test build: plays the game and commands named in ALAN.TST
 apptest: app bin/ALANTEST.APP
@@ -197,20 +224,21 @@ bin/ALAN.APP bin/ALANTEST.APP bin/ALANV4E.APP: $(APPSRC) $(APPHDRS)
 
 # ---- the release: the files in Dist/, and the same as a ZIP ----------------
 
-VERSION  = 05
+VERSION  = 06
 PKG      = Dist
-DISTFILES = ALAN.APP ALANV4E.APP ALAN.RSC ENGINES \
+DISTFILES = ALAN.APP ALANV4E.APP ALAN.RSC ENGINES IMGLOAD.TTP IMGLDV4E.TTP CODECS \
             COPYING.TXT FONTLIC.TXT SOURCE.ZIP
 # SOURCE.ZIP holds what is needed to build it all, without games and build
 # products
 SRCZIP   = LICENSE COPYING readme.md CHANGES.TXT source2/*.c source2/*.h source3/*.c source3/*.h \
            Atari/Makefile \
            Atari/app Atari/client Atari/engine Atari/glk Atari/include \
-           Atari/test Atari/tools Atari/fonts
+           Atari/helper Atari/test Atari/tools Atari/fonts
 
-dist: app
-	@mkdir -p $(PKG)/ENGINES/000 $(PKG)/ENGINES/020 $(PKG)/ENGINES/V4E
-	cp bin/ALAN.APP bin/ALANV4E.APP bin/ALAN.RSC $(PKG)/
+dist: app $(CODECS)/JPG.LDG
+	@mkdir -p $(PKG)/ENGINES/000 $(PKG)/ENGINES/020 $(PKG)/ENGINES/V4E $(PKG)/CODECS
+	cp bin/ALAN.APP bin/ALANV4E.APP bin/ALAN.RSC bin/IMGLOAD.TTP bin/IMGLDV4E.TTP $(PKG)/
+	cp $(CODECS)/*.LDG helper/CODECS.TXT helper/LGPL.TXT $(PKG)/CODECS/
 	cp bin/ENGINES/000/ALAN*.LDG $(PKG)/ENGINES/000/
 	cp bin/ENGINES/020/ALAN*.LDG $(PKG)/ENGINES/020/
 	cp bin/ENGINES/V4E/ALAN*.LDG $(PKG)/ENGINES/V4E/

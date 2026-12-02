@@ -1,0 +1,10 @@
+The picture codecs JPG.LDG and PNG.LDG are zView's codecs from
+z-tools (GNU Lesser General Public License 2.1, see LGPL.TXT),
+built with libjpeg, libpng, zlib, libshare and LDG.  Their source:
+https://github.com/mikrosk/z-tools (commit 04805b7); how they are
+built: Atari/tools/build_codecs.sh in SOURCE.ZIP.
+
+This software is based in part on the work of the Independent JPEG
+Group.
+
+libpng and zlib are free software under their own licences.

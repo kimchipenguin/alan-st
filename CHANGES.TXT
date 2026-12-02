@@ -18,5 +18,9 @@ Added around the unchanged rest (folder Atari):
 - a Glk layer and glue that build each interpreter as an LDG engine
   (ALAN2.LDG, ALAN3.LDG), with forced include files for memory,
   clock, random numbers and file access
+- the Glk layer reads the pictures of an Alan 3 resource file
+  (.A3R, Blorb)
 - a GEM application (ALAN.APP, ALANV4E.APP) that shows the games
-- pictures and sound of Alan 3 games are not supported
+  and their pictures; the helper IMGLOAD.TTP decodes them with
+  zView's codecs (folder CODECS)
+- sound of Alan 3 games is not supported

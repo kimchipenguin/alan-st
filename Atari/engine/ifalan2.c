@@ -48,5 +48,6 @@ const IFGLK_DESC ifglk_desc = {
     { NULL, NULL, "restart", NULL, "save", "restore" },
     NULL,
     alan2_main,
-    "dat"
+    "dat",
+    NULL
 };

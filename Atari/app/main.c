@@ -22,6 +22,7 @@
 #include <unistd.h>
 #include "textwin.h"
 #include "clip.h"
+#include "pictures.h"
 #include "sound.h"
 #include "ownfont.h"
 #include "aesfix.h"
@@ -203,6 +204,7 @@ void ui_menu_state(void)
 	menu_ienable(menu, MI_RESTART, game_path[0] != 0);
 	menu_ienable(menu, MI_COPY, tw_has_selection());
 	menu_ienable(menu, MI_PASTE, ui_in_input);
+	menu_icheck(menu, MI_PICTURES, pictures_on());
 	settings_sync();
 }
 
@@ -364,6 +366,8 @@ static void inf_load(void)
 			} else if (sscanf(line, "VIEW %d %d %d", &a, &b, &c) >= 2) {
 				bold_prompt = a != 0;
 				italic_prompt = sscanf(line, "VIEW %d %d %d", &a, &b, &c) == 3 && c != 0;
+			} else if (sscanf(line, "PICS %d", &a) == 1) {
+				pictures_set(a != 0);
 			} else if (sscanf(line, "PFONT %d %d", &a, &b) >= 1) {
 				inf_pfont = a;
 				inf_psize = sscanf(line, "PFONT %d %d", &a, &b) == 2 ? b : 0;
@@ -404,6 +408,8 @@ static void inf_save(void)
 	if (win_place.w > 0)
 		fprintf(f, "WIN %d %d %d %d\n", win_place.x, win_place.y, win_place.w, win_place.h);
 	fprintf(f, "GAMECOL %d\n", game_colours);
+	if (pictures_setting() >= 0)
+		fprintf(f, "PICS %d\n", pictures_setting());
 	fprintf(f, "VIEW %d %d %d\n", bold_prompt, 0, italic_prompt);
 	{
 		short id, size;
@@ -1295,6 +1301,10 @@ static void do_menu(short title_obj, short item)
 	case MI_ALL:
 		tw_select_all();
 		break;
+	case MI_PICTURES:
+		pictures_set(!pictures_on());
+		ui_menu_state();
+		break;
 	case MI_SETTINGS:
 		view();
 		break;
@@ -1845,6 +1855,9 @@ static int do_key(short kstate, short key)
 		case 'A':
 			do_menu(T_EDIT, MI_ALL);
 			break;
+		case 'P':
+			do_menu(T_OPT, MI_PICTURES);
+			break;
 		case 'E':
 			do_menu(T_OPT, MI_SETTINGS);
 			break;
@@ -1883,8 +1896,10 @@ static int events(long ms, short *kstate, short *key, int keep)
 	                0, 0, 0, 0, 0,
 	                msg, ms >= 0 ? ms : 0,
 	                &mx, &my, &mb, &ks, &k, &clicks);
-	if (ev & MU_MESAG)
+	if (ev & MU_MESAG) {
 		do_message(msg);
+		pictures_check();
+	}
 	if ((ev & MU_BUTTON) && (mb & 1)) {
 		click_wdial(clicks, mx, my, ks, 1);
 		if (tw_click(mx, my, ks))
@@ -1986,6 +2001,7 @@ static int open_vdi(void)
 	vq_extnd(vh, 1, work_out);
 	planes = work_out[4];
 	ownfont_init(planes);
+	pictures_init(planes, um_w, um_h);
 	return 1;
 }
 

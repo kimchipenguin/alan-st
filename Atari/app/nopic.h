@@ -1,16 +1,13 @@
 /*
- * textwin.c comes from the Level 9 port, which shows pictures and has a
- * full screen.  This port has neither (the first version is text only):
- * these stand in for what the two did.
+ * textwin.c comes from the Level 9 port, which has a picture window and a
+ * full screen.  This port has no full screen (the picture at the top of
+ * the text window is in pictures.c): these stand in for what it did.
  */
 
 #ifndef NOPIC_H
 #define NOPIC_H
 
 #include "app.h"
-
-static inline short pw_embed_height(short w, short h) { (void)w; (void)h; return 0; }
-static inline void pw_draw_in(const RECT *r, const RECT *c) { (void)r; (void)c; }
 
 static inline int fs_split(void) { return 0; }
 static inline short fs_pic_height(void) { return 0; }
