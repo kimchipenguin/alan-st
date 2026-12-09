@@ -70,7 +70,7 @@ typedef struct {
 	short lh;                           /* cell height */
 	short base;                         /* top of the cell to the baseline */
 	short ital_off;                     /* italic runs start this far right */
-	unsigned short w[FW_STYLES][256];   /* the widths of the characters */
+	unsigned short w[FW_STYLES][256];   /* character widths, 1/16 pixel */
 	short var[FW_STYLES];               /* the VDI font of each style: a
 	                                       Bold, Italic ... font of the
 	                                       family, else id */
@@ -348,16 +348,36 @@ static void find_variants(TFONT *t)
 	}
 }
 
-/* the widths of all characters in all styles.  vqt_extent() of one
-   character also holds what a style adds once per string (the slant of
-   slanted italics), so that is measured with "M" and "MM" and taken
-   off.  Half of the italic part is how far italic runs start further
-   right: slanted glyphs reach left out of their place (bitmap fonts),
-   real italic ones (vector fonts) do not.  (From TxtView.) */
+/* how far a character c moves on, in 1/16 pixel: what WRAP_ONE more of
+   it make a string longer.  What the extent holds once per string (the
+   slant of italics, letters reaching out of their place, which differs
+   from letter to letter) drops out, and so do rounded fractions of a
+   vector font's widths */
+static unsigned short step_of(short c)
+{
+	char s[WRAP_ONE + 2];
+	short ext[8], one;
+	long x;
+
+	memset(s, c, WRAP_ONE + 1);
+	s[1] = 0;
+	vqt_extent(vh, s, ext);
+	one = ext[2] - ext[0];
+	s[1] = (char)c;
+	s[WRAP_ONE + 1] = 0;
+	vqt_extent(vh, s, ext);
+	x = (long)(ext[2] - ext[0]) - one;
+	return x > 0 ? (unsigned short)x : 0;
+}
+
+/* the widths of all characters in all styles, and how far italic runs
+   start further right: half of what italics add once per string
+   (measured with "M" and "MM"), as slanted glyphs reach left out of
+   their place (bitmap fonts); real italic ones (vector fonts) do not.
+   (From TxtView.) */
 static void measure(TFONT *t)
 {
-	short st, c, ext[8], e1, e2, extra, x;
-	char one[2] = { 0, 0 };
+	short st, c, ext[8], e1, e2, extra;
 	long sum = 0;
 
 	t->ital_off = 0;
@@ -367,25 +387,16 @@ static void measure(TFONT *t)
 		if (t->var[st] != t->id)
 			font_apply_id(t, t->var[st], &d, &d);
 		vst_effects(vh, vdi_effects(t, t->vfx[st]));
-		vqt_extent(vh, "M", ext);
-		e1 = ext[2] - ext[0];
-		vqt_extent(vh, "MM", ext);
-		e2 = ext[2] - ext[0];
-		extra = 2 * e1 - e2;
-		if (extra < 0)
-			extra = 0;
-		if (st == FW_ITALIC)
-			t->ital_off = extra / 2;
-		for (c = 0; c < 256; c++) {
-			if (c == 0 || c == '\n') {
-				t->w[st][c] = 0;
-				continue;
-			}
-			one[0] = (char)c;
-			vqt_extent(vh, one, ext);
-			x = ext[2] - ext[0] - extra;
-			t->w[st][c] = x > 0 ? x : 0;
+		if (st == FW_ITALIC) {
+			vqt_extent(vh, "M", ext);
+			e1 = ext[2] - ext[0];
+			vqt_extent(vh, "MM", ext);
+			e2 = ext[2] - ext[0];
+			extra = 2 * e1 - e2;
+			t->ital_off = extra > 0 ? extra / 2 : 0;
 		}
+		for (c = 0; c < 256; c++)
+			t->w[st][c] = c == 0 || c == '\n' ? 0 : step_of(c);
 		if (t->var[st] != t->id)
 			font_apply_id(t, t->id, &d, &d);
 	}
@@ -396,7 +407,7 @@ static void measure(TFONT *t)
 		t->ital_off = t->lh / 4;
 	for (c = 'a'; c <= 'z'; c++)
 		sum += t->w[0][c];
-	t->cw = (short)(sum / 26);
+	t->cw = (short)WRAP_PX(sum / 26);
 	if (t->cw < 1)
 		t->cw = 1;
 }
@@ -432,10 +443,11 @@ static int font_load(TFONT *t, short id, short size)
 		for (st = 0; st < FW_STYLES; st++)
 			for (c = 0; c < 256; c++)
 				t->w[st][c] = c == 0 || c == '\n' ? 0
-				    : ownfont_width((unsigned char)c, st & FW_BOLD ? 1 : 0);
+				    : ownfont_width((unsigned char)c, st & FW_BOLD ? 1 : 0)
+				      * WRAP_ONE;
 		for (c = 'a'; c <= 'z'; c++)
 			sum += t->w[0][c];
-		t->cw = (short)(sum / 26);
+		t->cw = (short)WRAP_PX(sum / 26);
 		return 1;
 	}
 	if (vst_font(vh, id) != id)
@@ -460,10 +472,15 @@ static int font_load(TFONT *t, short id, short size)
 		t->cw = id == 1 ? cellw : char_width('M');
 		if (t->cw < 1)
 			t->cw = cellw > 0 ? cellw : 8;
+		d = t->cw * WRAP_ONE;
+		if (t->vector && (c = step_of('M')) > 0) {
+			d = c;                      /* maybe not whole pixels */
+			t->cw = WRAP_PX(c);
+		}
 		t->ital_off = 0;
 		for (st = 0; st < FW_STYLES; st++)
 			for (c = 0; c < 256; c++)
-				t->w[st][c] = c == 0 || c == '\n' ? 0 : t->cw;
+				t->w[st][c] = c == 0 || c == '\n' ? 0 : d;
 	} else
 		measure(t);
 	return 1;
@@ -886,7 +903,7 @@ static void cursor_place(long r, long off, int letter, short *x, short *w)
 	    tf[(attr[start + i] & A_KIND) == 1 ? pslot() : 0].id == OWNFONT_ID) {
 		/* an empty row, or cells of 8 pixels */
 		*x += wrap_width(&wr, start + i, off - i);
-		*w = letter ? wrap_cw(&wr, start + off) : wr.wt[1]['n'];
+		*w = letter ? wrap_cw(&wr, start + off) : WRAP_PX(wr.wt[1]['n']);
 		return;
 	}
 	a = attr[start + i];
@@ -1548,7 +1565,7 @@ int tw_init(long size)
 	if (!wrap_init(&wr))
 		return 0;
 	for (i = 0; i < 256; i++)
-		split_w[i] = i == 0 || i == '\n' ? 0 : 8;
+		split_w[i] = i == 0 || i == '\n' ? 0 : 8 * WRAP_ONE;
 	load_fonts();
 	wr.width = 40 * cw;                 /* until the window opens */
 	set_font();
@@ -1907,7 +1924,8 @@ void tw_paste(const char *s, long n)
 static long pos_at(short x, short y)
 {
 	long r = top, vis = fit_from(top), start, k;
-	short ry = row_y(top), px, a;
+	short ry = row_y(top), px;
+	long fx = 0, a;
 
 	while (r + 1 < nrows && r + 1 < top + vis && y >= ry + row_h(r)) {
 		ry += row_h(r);
@@ -1918,10 +1936,10 @@ static long pos_at(short x, short y)
 	start = rows[r].start;
 	px = work.x + mx + row_indent(r);
 	for (k = 0; k < rows[r].len; k++) {
-		a = wrap_cw(&wr, start + k);
-		if (x < px + a / 2)
+		a = wrap_fx(&wr, start + k);
+		if (x < px + WRAP_PX(fx + a / 2))
 			break;
-		px += a;
+		fx += a;
 	}
 	return start + k;
 }

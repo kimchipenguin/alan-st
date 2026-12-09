@@ -130,7 +130,7 @@ def about_tree():
         line('A_LINE2', 'Copyright (c) Thomas Nilsson,', 4),
         line('A_LINE3', 'the Alan developers', 5),
         line('A_LINE4', 'Artistic Licence 2; GPL 2 (Glk)', 6),
-        line('A_LINE5', 'Atari GEM version 0.7', 7),
+        line('A_LINE5', 'Atari GEM version 0.8', 7),
         line('A_LINE6', 'Port by Mia Jaap', 8),
         line('A_LINE7', 'www.mia-jaap.de', 9),
         obj('A_OK', G_BUTTON, EXITBUT | DEFAULT | FLAG11, MX_SC(0), 'OK', 12, 11, 10, 1),
